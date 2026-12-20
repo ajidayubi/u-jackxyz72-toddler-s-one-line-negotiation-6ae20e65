@@ -1,74 +1,80 @@
 #!/usr/bin/env python3
-"""Toddler's One-Line Negotiation entry for make.fun.
+"""Toddler's One-Line Negotiation.
 
-Writes one funny line (at most 120 characters) that a toddler says while
-negotiating with a parent over bedtime, vegetables, or one more story, to
-entry.txt in $MAKEFUN_OUTPUT_DIR (default /output).
-
-Candidates are scored on the published judge criteria, most important
-first: on-subject negotiation, a real toddler voice (a child's rhythm,
-logic and phrasing, not adult baby talk), a joke that lands in one read,
-freshness over a stock bedtime/broccoli/story line, and staying truly
-one short line. The winner is checked against the gate before writing.
+A toddler does not bargain like a lawyer. She borrows the logic she
+already knows -- a tummy can be full, a cup can be full -- and points
+it at whatever she wants more of. So every candidate here is a small
+child applying body-logic to a bedtime stall: ears, eyes, blanket,
+pillow. The scorer rewards that borrowed logic, a clear ask, and a
+line short enough to land in one read, and it punishes grown-up
+phrasing and the usual please-please-please begging.
 """
 
 import os
-from pathlib import Path
+import re
 
-MAX_CHARS = 120
-
-# (line, toddler_voice, one_read_joke, freshness) -- each scored 0..10.
-# The winning idea transfers a toddler's own "my tummy is full" logic to
-# listening: ears, like a tummy, can be not-full-yet, so one more story
-# plainly fits. "Yet" is the whole negotiation in one toddler word.
 CANDIDATES = [
-    ("One more story, Mama, my ears aren't full yet.", 10, 10, 10),
-    ("Mama, I can't go to bed yet, my shadow is still standing up.", 9, 9, 9),
-    ("I'll eat the pea if it says sorry for being green first, Mama.", 9, 9, 8),
-    ("I will sleep when the moon does, Mama, it's still looking at me.", 8, 8, 7),
-    ("No bed yet, Mama, only my eyes are sleepy, my feet said no.", 9, 8, 8),
-    ("One more story please, the bear didn't say night-night to me yet.", 9, 8, 8),
-    ("Mama, I already slept yesterday, do I have to do it every day?", 9, 9, 6),
-    ("I can't eat the broccoli, Mama, it's a whole tiny forest.", 8, 7, 4),
+    "One more story, Mama, my ears aren't full yet.",
+    "Mama, one more page, my eyes are still awake.",
+    "Please, Mama, my blanket isn't sleepy yet.",
+    "One more song, my pillow hasn't heard it.",
+    "Mama, five more minutes, my feet aren't tired.",
+    "Just one more story please please please Mama.",
+    "I am not tired and I would like another story.",
+    "One more hug, Mama, that one fell off.",
+    "Mama, the moon is still up, so me too.",
+    "One more story, my ears still have room.",
 ]
 
-TOPIC_WORDS = ("story", "bed", "sleep", "pea", "broccoli", "vegetable")
+# Words a small child actually reaches for.
+TODDLER_WORDS = {"mama", "one", "more", "yet", "still", "my", "please"}
+# Body-logic: a body part or bedtime object doing the arguing.
+BODY_LOGIC = {"ears", "eyes", "tummy", "feet", "blanket", "pillow", "moon"}
+# Borrowed fullness / room: the joke mechanism.
+FULLNESS = {"full", "room", "awake", "sleepy", "tired"}
+# Grown-up tells that break the voice.
+ADULT_TELLS = {"would", "like", "because", "therefore", "minutes"}
 
 
-def score(candidate):
-    line, voice, joke, freshness = candidate
-    total = voice * 3 + joke * 3 + freshness * 2
-    lowered = line.lower()
-    if "mama" in lowered or "please" in lowered:
-        total += 4  # spoken to a parent, mid-negotiation
-    if "yet" in lowered:
-        total += 4  # the toddler stall, in one word
-    if any(word in lowered for word in TOPIC_WORDS):
-        total += 4  # clearly bedtime, vegetables, or one more story
-    if 35 <= len(line) <= 90:
-        total += 4  # one clean spoken sentence, no padding
-    elif len(line) > MAX_CHARS:
-        total -= 100
-    return total
-
-
-def check_gate(line):
-    """The sealed gate: UTF-8 text, 1..120 characters, not only space,
-    and truly one line."""
-    assert line == line.strip(), "no leading/trailing space"
-    assert "\n" not in line and "\r" not in line, "must be one line"
-    assert 1 <= len(line) <= MAX_CHARS, f"length {len(line)} out of gate"
-    assert line.strip(), "not only white space"
-    line.encode("utf-8")  # must be encodable as UTF-8
+def score(line):
+    """Score one candidate; higher wins. Gate failures score -inf."""
+    if not line.strip() or "\n" in line or not 1 <= len(line) <= 120:
+        return float("-inf")
+    words = re.findall(r"[a-z']+", line.lower())
+    word_set = set(words)
+    points = 0.0
+    # A clear ask up front: "one more ..." is the negotiation itself.
+    if line.lower().startswith("one more"):
+        points += 3.0
+    points += 1.2 * len(word_set & TODDLER_WORDS)
+    points += 2.0 * len(word_set & BODY_LOGIC)
+    points += 2.0 * len(word_set & FULLNESS)
+    points -= 2.5 * len(word_set & ADULT_TELLS)
+    # The stall itself: a negation paired with yet/still ("aren't full
+    # yet") is the toddler buying time, so reward that pairing.
+    if word_set & {"aren't", "isn't", "hasn't", "not"} and word_set & {"yet", "still"}:
+        points += 1.5
+    # Negotiation needs someone being negotiated with; a line with no
+    # Mama/Dada in it is a statement, not a bargain.
+    if not word_set & {"mama", "dada", "mommy", "daddy"}:
+        points -= 1.5
+    # Repetition reads as begging, not bargaining.
+    points -= 1.5 * (len(words) - len(word_set))
+    # Sweet spot: long enough for a twist, short enough for one read.
+    points -= abs(len(line) - 45) / 25.0
+    return points
 
 
 def main():
-    winner = max(CANDIDATES, key=score)[0]
-    check_gate(winner)
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "entry.txt").write_text(winner + "\n", encoding="utf-8")
-    print(winner)
+    ranked = sorted(CANDIDATES, key=score, reverse=True)
+    for line in ranked:
+        print(f"{score(line):6.2f}  {line}")
+    best = ranked[0]
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "entry.txt"), "w", encoding="utf-8") as fh:
+        fh.write(best + "\n")
+    print(f"entry ({len(best)} chars): {best}")
 
 
 if __name__ == "__main__":
